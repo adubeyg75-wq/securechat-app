@@ -221,7 +221,7 @@ def get_conn():
         # prepare_threshold=0 avoids "prepared statement already exists" errors
         # on Supabase's transaction pooler (port 6543).
         conn = psycopg.connect(
-            _pg_conn_params(),
+            **_pg_conn_params(),
             row_factory=dict_row,
             autocommit=False,
             prepare_threshold=0,
