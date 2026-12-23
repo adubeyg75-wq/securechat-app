@@ -5,6 +5,7 @@ Postgres connection string (Supabase/Neon/Render Postgres) for persistent
 hosted deployments. The same query/execute interface is used in both modes.
 """
 import re
+import socket
 import sqlite3
 import threading
 
@@ -18,12 +19,34 @@ IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 if IS_POSTGRES:
     try:
         import psycopg
+        from psycopg.conninfo import conninfo_to_dict
         from psycopg.rows import dict_row
     except ImportError as e:  # pragma: no cover
         raise RuntimeError(
             "DATABASE_URL is set but psycopg is not installed. "
             "Add psycopg[binary] to requirements.txt."
         ) from e
+
+
+def _pg_conn_params():
+    """Build psycopg conninfo, forcing IPv4 for hosts with AAAA records.
+
+    Render's free tier has no outbound IPv6, while Supabase's direct host
+    advertises an IPv6 address. Passing hostaddr (IPv4) while keeping host
+    for TLS SNI fixes 'Network is unreachable' on Render.
+    """
+    params = conninfo_to_dict(DATABASE_URL)
+    host = params.get("host")
+    if host and not params.get("hostaddr") and not host.startswith("/"):
+        try:
+            infos = socket.getaddrinfo(host, int(params.get("port") or 5432), socket.AF_INET)
+            if infos:
+                params["hostaddr"] = infos[0][4][0]
+        except OSError:
+            pass
+    if "sslmode" not in params and "supabase" in (host or ""):
+        params["sslmode"] = "require"
+    return params
 
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -197,7 +220,12 @@ def get_conn():
     if IS_POSTGRES:
         # prepare_threshold=0 avoids "prepared statement already exists" errors
         # on Supabase's transaction pooler (port 6543).
-        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, autocommit=False, prepare_threshold=0)
+        conn = psycopg.connect(
+            _pg_conn_params(),
+            row_factory=dict_row,
+            autocommit=False,
+            prepare_threshold=0,
+        )
         conn.execute("SET TIME ZONE 'UTC'")
     else:
         conn = sqlite3.connect(config.DB_PATH, timeout=30)
