@@ -69,7 +69,7 @@ def register_sockets(socketio):
         if not ciphertext or len(ciphertext) > MAX_MESSAGE_LEN:
             return {"ok": False, "error": "Invalid or missing ciphertext"}
 
-        delivered = 1 if presence.is_online(peer) else 0
+        delivered = bool(presence.is_online(peer))
         msg_id = db.execute(
             """INSERT INTO messages
                  (sender_id, receiver_id, ciphertext, iv, msg_type, client_msg_id, delivered)

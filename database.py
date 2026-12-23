@@ -1,9 +1,10 @@
-"""SQLite data layer.
+"""Data layer.
 
-One connection per thread (SQLite objects cannot be shared across threads and
-the Socket.IO server runs with a thread pool). WAL mode keeps readers from
-blocking the writer for this small workload.
+Default: SQLite file under instance/ (local dev). Set DATABASE_URL to a
+Postgres connection string (Supabase/Neon/Render Postgres) for persistent
+hosted deployments. The same query/execute interface is used in both modes.
 """
+import re
 import sqlite3
 import threading
 
@@ -11,7 +12,20 @@ import config
 
 _local = threading.local()
 
-SCHEMA = """
+DATABASE_URL = (config.DATABASE_URL or "").strip()
+IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+
+if IS_POSTGRES:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as e:  # pragma: no cover
+        raise RuntimeError(
+            "DATABASE_URL is set but psycopg is not installed. "
+            "Add psycopg[binary] to requirements.txt."
+        ) from e
+
+SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   username      TEXT UNIQUE NOT NULL,
@@ -86,37 +100,189 @@ CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, 
 CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
 """
 
+POSTGRES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id            BIGSERIAL PRIMARY KEY,
+  username      TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  public_key    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id            BIGSERIAL PRIMARY KEY,
+  sender_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  receiver_id   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ciphertext    TEXT NOT NULL,
+  iv            TEXT,
+  msg_type      TEXT NOT NULL DEFAULT 'text',
+  client_msg_id TEXT,
+  delivered     BOOLEAN NOT NULL DEFAULT FALSE,
+  read          BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+  id         BIGSERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  created_by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id  BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role      TEXT NOT NULL DEFAULT 'member',
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS group_keys (
+  group_id         BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id          BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  wrapped_key      TEXT NOT NULL,
+  ephemeral_public TEXT NOT NULL,
+  iv               TEXT NOT NULL,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS group_messages (
+  id            BIGSERIAL PRIMARY KEY,
+  group_id      BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  sender_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ciphertext    TEXT NOT NULL,
+  iv            TEXT,
+  msg_type      TEXT NOT NULL DEFAULT 'text',
+  client_msg_id TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id         BIGSERIAL PRIMARY KEY,
+  user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   TEXT UNIQUE NOT NULL,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, receiver_id, id);
+CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id, delivered);
+CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id);
+CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+"""
+
+
+def _pg_sql(sql):
+    """Convert sqlite-style SQL to psycopg (%s) placeholders and compatible literals."""
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\b", sql, re.IGNORECASE):
+        sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\b", "INSERT", sql, flags=re.IGNORECASE)
+        if "ON CONFLICT" not in sql.upper():
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+    sql = re.sub(r"\bdelivered\s*=\s*1\b", "delivered = TRUE", sql)
+    sql = re.sub(r"\bdelivered\s*=\s*0\b", "delivered = FALSE", sql)
+    sql = re.sub(r"\bread\s*=\s*1\b", "read = TRUE", sql)
+    sql = re.sub(r"\bread\s*=\s*0\b", "read = FALSE", sql)
+    sql = re.sub(r"\?", "%s", sql)
+    return sql
+
 
 def get_conn():
     conn = getattr(_local, "conn", None)
-    if conn is None:
+    if conn is not None:
+        return conn
+    if IS_POSTGRES:
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, autocommit=False)
+        conn.execute("SET TIME ZONE 'UTC'")
+    else:
         conn = sqlite3.connect(config.DB_PATH, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 30000")
-        _local.conn = conn
+    _local.conn = conn
     return conn
 
 
+def _close_conn():
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _local.conn = None
+
+
 def query(sql, args=(), one=False):
-    cur = get_conn().execute(sql, args)
-    rows = cur.fetchall()
-    return (rows[0] if rows else None) if one else rows
+    conn = get_conn()
+    try:
+        if IS_POSTGRES:
+            cur = conn.execute(_pg_sql(sql), tuple(args))
+            rows = cur.fetchall()
+            conn.commit()
+        else:
+            cur = conn.execute(sql, args)
+            rows = cur.fetchall()
+        return (rows[0] if rows else None) if one else rows
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if IS_POSTGRES:
+            _close_conn()
+        raise
 
 
 def execute(sql, args=()):
     conn = get_conn()
-    cur = conn.execute(sql, args)
-    conn.commit()
-    return cur.lastrowid
+    try:
+        if IS_POSTGRES:
+            pg = _pg_sql(sql)
+            is_insert = pg.lstrip().upper().startswith("INSERT")
+            if is_insert and "RETURNING" not in pg.upper():
+                pg = pg.rstrip().rstrip(";") + " RETURNING id"
+                cur = conn.execute(pg, tuple(args))
+                row = cur.fetchone()
+                conn.commit()
+                if row is None:
+                    return None
+                return row["id"] if isinstance(row, dict) else row[0]
+            cur = conn.execute(pg, tuple(args))
+            conn.commit()
+            return cur.rowcount
+        else:
+            cur = conn.execute(sql, args)
+            conn.commit()
+            return cur.lastrowid
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if IS_POSTGRES:
+            _close_conn()
+        raise
 
 
 def init_db():
     conn = get_conn()
-    conn.executescript(SCHEMA)
-    conn.commit()
+    if IS_POSTGRES:
+        for stmt in POSTGRES_SCHEMA.split(";"):
+            stmt = stmt.strip()
+            if stmt:
+                conn.execute(stmt)
+        conn.commit()
+    else:
+        conn.executescript(SQLITE_SCHEMA)
+        conn.commit()
 
 
 def row_to_dict(row):
-    return dict(row) if row is not None else None
+    if row is None:
+        return None
+    return dict(row)

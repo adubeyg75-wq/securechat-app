@@ -4,3 +4,6 @@ instance/
 .env
 .venv/
 venv/
+server.log
+server.err
+server.pid

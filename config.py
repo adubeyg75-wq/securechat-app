@@ -45,7 +45,10 @@ SECRET_KEY = _env("SECRET_KEY") or _persisted_secret("secret_key.txt")
 JWT_SECRET = _env("JWT_SECRET") or _persisted_secret("jwt_secret.txt")
 JWT_EXP_SECONDS = int(_env("JWT_EXP_SECONDS", str(60 * 60 * 24 * 7)))
 
+# SQLite (default, local/dev). Set DATABASE_URL to a Postgres connection string
+# (e.g. Supabase/Neon) for persistent hosted deployments.
 DB_PATH = _env("DB_PATH", str(INSTANCE_DIR / "securechat.db"))
+DATABASE_URL = _env("DATABASE_URL", "")
 
 VAPID_FILE = INSTANCE_DIR / "vapid.json"
 VAPID_SUBJECT = _env("VAPID_SUBJECT", "mailto:admin@example.com")
