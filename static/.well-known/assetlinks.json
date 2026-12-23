@@ -1,1 +1,8 @@
-[]
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.securechat_app_ylad.twa",
+        "sha256_cert_fingerprints": ["8D:F7:BA:F5:3A:D1:9F:35:3D:F1:15:61:97:EB:DD:1F:C7:FD:C0:97:BA:84:85:B3:CE:86:01:5D:BF:47:C2:75"]
+      }
+    }]
