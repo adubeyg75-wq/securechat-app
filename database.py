@@ -195,7 +195,9 @@ def get_conn():
     if conn is not None:
         return conn
     if IS_POSTGRES:
-        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, autocommit=False)
+        # prepare_threshold=0 avoids "prepared statement already exists" errors
+        # on Supabase's transaction pooler (port 6543).
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, autocommit=False, prepare_threshold=0)
         conn.execute("SET TIME ZONE 'UTC'")
     else:
         conn = sqlite3.connect(config.DB_PATH, timeout=30)
