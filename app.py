@@ -56,8 +56,10 @@ def create_app():
     def assetlinks():
         # Put the assetlinks.json from PWABuilder's download in static/.well-known/
         # so the Android app opens full-screen with no browser URL bar.
-        return send_from_directory(os.path.join(app.static_folder, ".well-known"), "assetlinks.json",
+        resp = send_from_directory(os.path.join(app.static_folder, ".well-known"), "assetlinks.json",
                                    mimetype="application/json")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.get("/health")
     def health():

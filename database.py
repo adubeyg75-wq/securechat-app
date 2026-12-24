@@ -219,15 +219,15 @@ def get_conn():
     if conn is not None:
         return conn
     if IS_POSTGRES:
-        # prepare_threshold=0 avoids "prepared statement already exists" errors
-        # on Supabase's transaction pooler (port 6543).
+        # prepare_threshold=None disables prepared statements, which is required
+        # for Supabase's transaction pooler (port 6543): a prepared statement on
+        # one pooled backend causes "already exists"/"does not exist" on another.
         conn = psycopg.connect(
             **_pg_conn_params(),
             row_factory=dict_row,
             autocommit=False,
-            prepare_threshold=0,
+            prepare_threshold=None,
         )
-        conn.execute("SET TIME ZONE 'UTC'")
     else:
         conn = sqlite3.connect(config.DB_PATH, timeout=30)
         conn.row_factory = sqlite3.Row
