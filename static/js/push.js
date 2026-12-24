@@ -33,11 +33,23 @@ export async function enablePush() {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") throw new Error("Notification permission was denied");
 
+  const keyBytes = urlBase64ToUint8Array(publicKey);
   let sub = await reg.pushManager.getSubscription();
+  const existingKey = sub?.options?.applicationServerKey;
+  if (sub && existingKey) {
+    const buf = existingKey instanceof ArrayBuffer ? existingKey : existingKey.buffer;
+    const oldBytes = new Uint8Array(buf, existingKey.byteOffset || 0, existingKey.byteLength || buf.byteLength);
+    const sameKey = oldBytes.length === keyBytes.length && oldBytes.every((v, i) => v === keyBytes[i]);
+    if (!sameKey) {
+      // Server VAPID key changed (e.g. redeploy); replace the old subscription.
+      await sub.unsubscribe();
+      sub = null;
+    }
+  }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
+      applicationServerKey: keyBytes,
     });
   }
   await Api.subscribePush(sub.toJSON());

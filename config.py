@@ -1,11 +1,14 @@
 """Application configuration.
 
 Secrets are never hard-coded. If SECRET_KEY / JWT_SECRET are not provided via
-the environment, a strong random value is generated once and persisted under
-``instance/`` so that tokens survive server restarts.
+the environment, a strong random value is generated once and persisted in
+Postgres (when DATABASE_URL is set) or under ``instance/`` so that tokens and
+push subscriptions survive server restarts/redeploys.
 """
 import os
 import secrets
+import socket
+from contextlib import closing
 from pathlib import Path
 
 try:
@@ -26,7 +29,69 @@ def _env(key, default=None):
     return value if value not in (None, "") else default
 
 
+# SQLite (default, local/dev). Set DATABASE_URL to a Postgres connection string
+# (e.g. Supabase/Neon) for persistent hosted deployments.
+DB_PATH = _env("DB_PATH", str(INSTANCE_DIR / "securechat.db"))
+DATABASE_URL = _env("DATABASE_URL", "")
+IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+
+
+def _pg_secret_conn():
+    """Connect to Postgres with IPv4 + no prepared statements (Supabase pooler)."""
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+
+    params = conninfo_to_dict(DATABASE_URL)
+    host = params.get("host")
+    if host and not params.get("hostaddr") and not host.startswith("/"):
+        try:
+            infos = socket.getaddrinfo(host, int(params.get("port") or 5432), socket.AF_INET)
+            if infos:
+                params["hostaddr"] = infos[0][4][0]
+        except OSError:
+            pass
+    if "sslmode" not in params and "supabase" in (host or ""):
+        params["sslmode"] = "require"
+    return psycopg.connect(**params, prepare_threshold=None)
+
+
+def get_app_secret(key):
+    """Read a persisted secret from Postgres (returns None if missing)."""
+    if not IS_POSTGRES:
+        return None
+    with closing(_pg_secret_conn()) as conn:
+        with conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS app_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            row = conn.execute("SELECT value FROM app_secrets WHERE key = %s", (key,)).fetchone()
+            return row[0] if row else None
+
+
+def set_app_secret(key, value):
+    """Store a secret once in Postgres (INSERT ... ON CONFLICT DO NOTHING)."""
+    if not IS_POSTGRES:
+        return
+    with closing(_pg_secret_conn()) as conn:
+        with conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS app_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO app_secrets (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING",
+                (key, value),
+            )
+
+
 def _persisted_secret(filename):
+    if IS_POSTGRES:
+        value = get_app_secret(filename)
+        if value:
+            return value
+        value = secrets.token_urlsafe(48)
+        set_app_secret(filename, value)
+        return get_app_secret(filename) or value
+
     path = INSTANCE_DIR / filename
     if path.exists():
         value = path.read_text(encoding="utf-8").strip()
@@ -43,12 +108,7 @@ def _persisted_secret(filename):
 
 SECRET_KEY = _env("SECRET_KEY") or _persisted_secret("secret_key.txt")
 JWT_SECRET = _env("JWT_SECRET") or _persisted_secret("jwt_secret.txt")
-JWT_EXP_SECONDS = int(_env("JWT_EXP_SECONDS", str(60 * 60 * 24 * 7)))
-
-# SQLite (default, local/dev). Set DATABASE_URL to a Postgres connection string
-# (e.g. Supabase/Neon) for persistent hosted deployments.
-DB_PATH = _env("DB_PATH", str(INSTANCE_DIR / "securechat.db"))
-DATABASE_URL = _env("DATABASE_URL", "")
+JWT_EXP_SECONDS = int(_env("JWT_EXP_SECONDS", str(60 * 60 * 24 * 365)))
 
 VAPID_FILE = INSTANCE_DIR / "vapid.json"
 VAPID_SUBJECT = _env("VAPID_SUBJECT", "mailto:admin@example.com")

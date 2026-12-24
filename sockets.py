@@ -47,8 +47,16 @@ def register_sockets(socketio):
         if uid is None:
             return
         presence.remove(uid)
+        presence.clear_foreground(request.sid)
         if not presence.is_online(uid):
             emit("presence:update", {"userId": uid, "online": False}, broadcast=True)
+
+    @socketio.on("presence:foreground")
+    def on_presence_foreground(data):
+        me = _me()
+        uid = me.get("id")
+        if uid is not None:
+            presence.set_foreground(uid, bool((data or {}).get("active", True)), request.sid)
 
     # ── 1:1 messaging ────────────────────────────────────────────────────────
     @socketio.on("message:send")
@@ -83,7 +91,7 @@ def register_sockets(socketio):
         emit("message:new", payload, to=f"user:{peer}")
         emit("message:sent", payload, to=f"user:{me['id']}")  # sync other tabs; sender dedupes
 
-        if not delivered:
+        if not presence.is_foreground(peer):
             push.send_to_user(
                 peer,
                 {
@@ -168,7 +176,7 @@ def register_sockets(socketio):
         emit("group:message", payload, to=f"group:{group_id}")
 
         for uid in member_ids:
-            if uid == me["id"] or presence.is_online(uid):
+            if uid == me["id"] or presence.is_foreground(uid):
                 continue
             push.send_to_user(
                 uid,
@@ -227,7 +235,7 @@ def register_sockets(socketio):
              "sdp": data.get("sdp"), "callType": data.get("callType") or "voice"},
             to=f"user:{peer}",
         )
-        if not presence.is_online(peer):
+        if not presence.is_foreground(peer):
             push.send_to_user(
                 peer,
                 {"title": "Incoming call",

@@ -112,6 +112,12 @@ $("#auth-form").addEventListener("submit", async (e) => {
   const btn = $("#auth-submit");
   errEl.textContent = "";
 
+  // Ask for notification permission inside this click/submit gesture so Android
+  // Chrome / TWA accepts the prompt (async calls after this lose user activation).
+  if (pushSupported() && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
+
   if (!/^[A-Za-z0-9_]{3,30}$/.test(username)) {
     errEl.textContent = "Username must be 3-30 characters (letters, numbers, underscore).";
     return;
@@ -197,10 +203,19 @@ async function boot() {
   connectSocket();
   startPolling();
 
-  registerServiceWorker().then(() => syncExistingPush());
-  if (pushSupported() && Notification.permission === "granted") {
-    $("#btn-notify").classList.add("active");
-  }
+  registerServiceWorker()
+    .then(() => {
+      // If permission is already granted, make sure a push subscription exists
+      // and is registered with the current server (no need to tap the bell).
+      if (pushSupported() && Notification.permission === "granted") return enablePush();
+      return syncExistingPush();
+    })
+    .then(() => {
+      if (pushSupported() && Notification.permission === "granted") {
+        $("#btn-notify").classList.add("active");
+      }
+    })
+    .catch((err) => console.warn("Push setup failed", err));
 }
 
 function renderMeAvatar() {
@@ -660,7 +675,16 @@ function connectSocket() {
     el.style.color = ok ? "var(--ok)" : "var(--muted)";
   };
 
-  socket.on("connect", () => setStatus("online", true));
+  const notifyForeground = () => {
+    if (socket.connected) {
+      socket.emit("presence:foreground", { active: document.visibilityState === "visible" });
+    }
+  };
+  socket.on("connect", () => {
+    setStatus("online", true);
+    notifyForeground();
+  });
+  document.addEventListener("visibilitychange", notifyForeground);
   socket.on("disconnect", () => setStatus("reconnecting…", false));
   socket.on("connect_error", () => setStatus("connection error", false));
 

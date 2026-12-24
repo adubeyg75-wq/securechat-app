@@ -1,7 +1,8 @@
 """Web Push notifications (VAPID + RFC 8291) via pywebpush.
 
-VAPID keys are generated once and persisted under instance/. Push is optional:
-if pywebpush is not installed everything degrades to a no-op.
+VAPID keys are generated once and persisted in Postgres (or under instance/
+for local SQLite). Push is optional: if pywebpush is not installed everything
+degrades to a no-op.
 """
 import base64
 import json
@@ -41,20 +42,43 @@ def _generate_vapid():
         serialization.Encoding.PEM,
         serialization.PrivateFormat.TraditionalOpenSSL,
         serialization.NoEncryption(),
-    )
+    ).decode("ascii")
     public_raw = private_key.public_key().public_bytes(
         serialization.Encoding.X962,
         serialization.PublicFormat.UncompressedPoint,
     )
-    PEM_PATH.write_text(pem.decode("ascii"), encoding="ascii")
-    PUB_PATH.write_text(_b64url(public_raw), encoding="ascii")
+    pub = _b64url(public_raw)
+    return pem, pub
 
 
 def ensure_vapid_keys():
     if not _HAS_CRYPTO:
         return
-    if not PEM_PATH.exists() or not PUB_PATH.exists():
-        _generate_vapid()
+    if PEM_PATH.exists() and PUB_PATH.exists():
+        return
+    if config.IS_POSTGRES:
+        # Keep VAPID keys in Postgres so push subscriptions stay valid across
+        # Render restarts/redeploys (instance/ is ephemeral there).
+        saved = config.get_app_secret("vapid_keys")
+        if saved:
+            try:
+                obj = json.loads(saved)
+                PEM_PATH.write_text(obj["pem"], encoding="ascii")
+                PUB_PATH.write_text(obj["pub"], encoding="ascii")
+                return
+            except (ValueError, KeyError, TypeError):
+                pass
+        pem, pub = _generate_vapid()
+        config.set_app_secret("vapid_keys", json.dumps({"pem": pem, "pub": pub}))
+        # Re-read: another worker may have won the INSERT ... DO NOTHING race.
+        saved = config.get_app_secret("vapid_keys") or json.dumps({"pem": pem, "pub": pub})
+        obj = json.loads(saved)
+        PEM_PATH.write_text(obj["pem"], encoding="ascii")
+        PUB_PATH.write_text(obj["pub"], encoding="ascii")
+        return
+    pem, pub = _generate_vapid()
+    PEM_PATH.write_text(pem, encoding="ascii")
+    PUB_PATH.write_text(pub, encoding="ascii")
 
 
 def public_key() -> str:
