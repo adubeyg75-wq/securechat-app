@@ -201,6 +201,7 @@ CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
 
 def _pg_sql(sql):
     """Convert sqlite-style SQL to psycopg (%s) placeholders and compatible literals."""
+    sql = re.sub(r"datetime\s*\(\s*'now'\s*\)", "NOW()", sql, flags=re.IGNORECASE)
     if re.search(r"\bINSERT\s+OR\s+IGNORE\b", sql, re.IGNORECASE):
         sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\b", "INSERT", sql, flags=re.IGNORECASE)
         if "ON CONFLICT" not in sql.upper():
