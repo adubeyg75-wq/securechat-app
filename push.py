@@ -6,9 +6,12 @@ degrades to a no-op.
 """
 import base64
 import json
+import logging
 
 import config
 import database as db
+
+log = logging.getLogger("securechat.push")
 
 try:
     from pywebpush import WebPushException, webpush
@@ -95,12 +98,14 @@ def push_enabled() -> bool:
 def send_to_user(user_id: int, payload: dict):
     """Best-effort push to every subscription of a user; prunes dead endpoints."""
     if not push_enabled():
+        log.info("push skipped: pywebpush not installed or VAPID key missing")
         return
     subs = db.query(
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?",
         (user_id,),
     )
     if not subs:
+        log.info("push skipped: user %s has no subscriptions", user_id)
         return
     data = json.dumps(payload)
     for sub in subs:
@@ -115,9 +120,12 @@ def send_to_user(user_id: int, payload: dict):
                 vapid_private_key=str(PEM_PATH),
                 vapid_claims={"sub": config.VAPID_SUBJECT},
             )
+            log.info("push delivered: user=%s sub=%s type=%s", user_id, sub["id"], payload.get("type"))
         except WebPushException as exc:  # noqa: PERF203
             status = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning("push failed: user=%s sub=%s status=%s err=%s", user_id, sub["id"], status, str(exc)[:300])
             if status in (404, 410):
                 db.execute("DELETE FROM push_subscriptions WHERE id = ?", (sub["id"],))
-        except Exception:  # pragma: no cover - never let push break messaging
+        except Exception as exc:  # pragma: no cover - never let push break messaging
+            log.warning("push error: user=%s sub=%s err=%s", user_id, sub["id"], str(exc)[:300])
             continue

@@ -1,5 +1,5 @@
 """Web Push subscription routes."""
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 import database as db
 import push
@@ -31,6 +31,7 @@ def subscribe():
              user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth""",
         (g.user["id"], endpoint, p256dh, auth),
     )
+    current_app.logger.info("push subscribed: user=%s endpoint=%s", g.user["id"], endpoint[:120])
     return jsonify(ok=True)
 
 
