@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS users (
   username      TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   public_key    TEXT,
+  is_bot        INTEGER NOT NULL DEFAULT 0,
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
   last_seen     TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -116,6 +117,17 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS bot_tokens (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id       INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  description   TEXT,
+  token_hash    TEXT UNIQUE NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at  TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, receiver_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id, delivered);
 CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
@@ -129,6 +141,7 @@ CREATE TABLE IF NOT EXISTS users (
   username      TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   public_key    TEXT,
+  is_bot        BOOLEAN NOT NULL DEFAULT FALSE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_seen     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -189,6 +202,17 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   p256dh     TEXT NOT NULL,
   auth       TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS bot_tokens (
+  id            BIGSERIAL PRIMARY KEY,
+  owner_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id       BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  description   TEXT,
+  token_hash    TEXT UNIQUE NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at  TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, receiver_id, id);
@@ -307,9 +331,14 @@ def init_db():
             stmt = stmt.strip()
             if stmt:
                 conn.execute(stmt)
+        # Existing databases need the is_bot column added idempotently.
+        conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_bot BOOLEAN NOT NULL DEFAULT FALSE")
         conn.commit()
     else:
         conn.executescript(SQLITE_SCHEMA)
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "is_bot" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
         conn.commit()
 
 

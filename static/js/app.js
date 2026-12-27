@@ -313,8 +313,10 @@ function chatItem(type, id, name, preview, online) {
   const body = document.createElement("div");
   body.className = "body";
   const unread = state.unread[storeKey(type, id)] || 0;
+  const botTag = type === "user" && state.users.find((u) => u.id === id)?.isBot
+    ? '<span class="bot-badge">BOT</span>' : "";
   body.innerHTML =
-    `<div class="row1"><span class="name">${esc(name)}</span>` +
+    `<div class="row1"><span class="name">${esc(name)}</span>${botTag}` +
     `<span class="time">${state.messages[storeKey(type, id)]?.length ? fmtTime(state.messages[storeKey(type, id)].at(-1).createdAt) : ""}</span></div>` +
     `<div class="row1"><span class="preview">${esc(preview)}</span>` +
     (unread ? `<span class="badge">${unread}</span>` : "") +
@@ -343,7 +345,11 @@ async function openChat(type, id) {
   $("#btn-call-video").classList.toggle("hidden", type !== "user");
   if (type === "user") {
     const u = state.users.find((x) => x.id === id);
-    setHeader(u?.username || "Unknown", state.online.has(id) ? "online" : "offline", u?.username);
+    setHeader(
+      u?.username || "Unknown",
+      u?.isBot ? "bot · not end-to-end encrypted" : (state.online.has(id) ? "online" : "offline"),
+      u?.username
+    );
   } else {
     const g = state.groups.find((x) => x.id === id);
     const n = g?.members?.length || 0;
@@ -457,6 +463,8 @@ function buildMessage(m) {
 }
 
 async function decryptMessage(m) {
+  // Bot messages are intentionally server-readable so bots can talk to users.
+  if (m.msgType === "bot" || m.msgType === "bot_in") return m.ciphertext || "";
   if (!m.ciphertext) return m.msgType === "text" ? "" : "[message]";
   try {
     if (state.active?.type === "user") {
@@ -535,6 +543,7 @@ async function sendCurrent() {
 
 async function sendDirectMessage(text) {
   const peer = state.users.find((u) => u.id === state.active.id);
+  if (peer?.isBot) return sendBotDirectMessage(text, peer);
   if (!peer?.publicKey) return toast("Cannot send", "Contact has no encryption key", "error");
   const key = await getConvKey(peer);
   const { ciphertext, iv } = await E2E.encryptWithKey(key, text);
@@ -571,6 +580,45 @@ async function sendDirectMessage(text) {
     } catch (err) {
       upsert("u:" + peer.id, { ...optimistic, _status: "failed" });
       paintUpsert({ ...optimistic, _status: "failed" });
+      toast("Message failed", err.message, "error");
+    }
+  }
+}
+
+async function sendBotDirectMessage(text, peer) {
+  const clientMsgId = uuid();
+  const optimistic = {
+    clientMsgId,
+    senderId: state.user.id,
+    receiverId: peer.id,
+    ciphertext: text,
+    iv: null,
+    msgType: "bot_in",
+    createdAt: new Date().toISOString(),
+    delivered: false,
+    read: false,
+    _plain: text,
+    _status: "sending",
+  };
+  upsert("u:" + peer.id, optimistic);
+  paintUpsert(optimistic);
+
+  const payload = { peer: peer.id, text, clientMsgId };
+  const done = (msg) => {
+    const final = { ...msg, _plain: text, _status: "" };
+    upsert("u:" + peer.id, final);
+    paintUpsert(final);
+  };
+  if (state.socket?.connected) {
+    state.socket.emit("bot:send", payload, (ack) =>
+      done(ack?.ok && ack.message ? ack.message : { ...optimistic, _status: "failed" })
+    );
+  } else {
+    try {
+      const res = await Api.sendBotMessage(peer.id, text, clientMsgId);
+      done(res.message);
+    } catch (err) {
+      done({ ...optimistic, _status: "failed" });
       toast("Message failed", err.message, "error");
     }
   }
@@ -883,6 +931,90 @@ async function createGroup(name, memberIds) {
   openChat("group", res.group.id);
 }
 
+// ── Bot API dialog ───────────────────────────────────────────────────────────
+function showBotToken(modal, token) {
+  const host = $("[data-token]", modal);
+  host.innerHTML = `
+    <div class="info-label">API token (copy now — shown only once)</div>
+    <div class="bot-token" id="bot-token-text">${esc(token)}</div>
+    <div class="modal-actions" style="margin-bottom:8px">
+      <button class="btn-ghost" id="copy-bot-token">Copy token</button>
+    </div>`;
+  $("#copy-bot-token", modal).addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(token);
+      toast("Copied", "Bot API token copied to clipboard.");
+    } catch {
+      const r = document.createRange();
+      r.selectNodeContents($("#bot-token-text", modal));
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      toast("Copy manually", "Token selected — press Ctrl+C.");
+    }
+  });
+}
+
+async function renderBotList(modal) {
+  const host = $("[data-bot-list]", modal);
+  try {
+    const { bots } = await Api.myBots();
+    host.innerHTML = bots.length
+      ? bots.map((b) =>
+          `<div class="member"><div class="body"><div class="name">${esc(b.username)} <span class="bot-badge">BOT</span></div>
+           <div class="muted">${esc(b.description || "Bot API account")}</div></div>
+           <button class="btn-ghost" data-rotate="${b.id}" style="width:auto;padding:7px 12px;font-size:12px">New token</button></div>`
+        ).join("")
+      : '<div class="muted">No bots yet.</div>';
+    $$("[data-rotate]", host).forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        try {
+          const { token } = await Api.rotateBotToken(Number(btn.dataset.rotate));
+          showBotToken(modal, token);
+        } catch (err) {
+          toast("Could not rotate token", err.message, "error");
+        }
+      })
+    );
+  } catch (err) {
+    host.innerHTML = `<div class="muted">${esc(err.message)}</div>`;
+  }
+}
+
+function botApiDialog() {
+  const modal = openModal(`
+    <h3>Bot API</h3>
+    <p class="sub">Create a bot, then use its token from any script (Python, Node, curl) to read messages and reply to users. Bot chats are readable by the server, not end-to-end encrypted.</p>
+    <label class="field"><span>Bot username</span><input id="bot-name" maxlength="30" placeholder="e.g. my_bot" /></label>
+    <div class="modal-actions" style="margin:12px 0 6px">
+      <button class="btn-ghost" data-close>Close</button>
+      <button class="btn-primary" id="create-bot-btn">Create bot</button>
+    </div>
+    <div data-token></div>
+    <div class="info-label">Your bots</div>
+    <div data-bot-list class="member-picker"></div>`);
+  $("[data-close]", modal).addEventListener("click", () => modal.remove());
+  renderBotList(modal);
+  $("#create-bot-btn", modal).addEventListener("click", async () => {
+    const name = $("#bot-name", modal).value.trim();
+    const btn = $("#create-bot-btn", modal);
+    if (!name) return toast("Bot username required", "", "error");
+    btn.disabled = true;
+    try {
+      const { token, bot } = await Api.createBot(name);
+      showBotToken(modal, token);
+      toast("Bot created", `@${bot.username} can now be messaged by anyone.`);
+      await loadDirectory();
+      renderSidebar();
+      await renderBotList(modal);
+    } catch (err) {
+      toast("Could not create bot", err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 // ── Info panel ───────────────────────────────────────────────────────────────
 $("#btn-info").addEventListener("click", () => {
   if (state.active) openInfo();
@@ -1015,6 +1147,7 @@ async function leaveGroup(gid) {
 // ── Top bar buttons ──────────────────────────────────────────────────────────
 $("#btn-new-group").addEventListener("click", newGroupDialog);
 $("#empty-new-group").addEventListener("click", newGroupDialog);
+$("#btn-apps").addEventListener("click", botApiDialog);
 
 $("#btn-notify").addEventListener("click", async () => {
   try {

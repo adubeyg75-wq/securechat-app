@@ -35,6 +35,12 @@ export const Api = {
   users: () => Api.req("/api/users"),
   conversation: (peer, after = 0) => Api.req(`/api/messages/conversation?peer=${peer}&after=${after}`),
   sendMessage: (payload) => Api.req("/api/messages/send", { method: "POST", body: payload }),
+  sendBotMessage: (peer, text, clientMsgId) =>
+    Api.req("/api/messages/bot-send", { method: "POST", body: { peer, text, clientMsgId } }),
+  createBot: (name, description = "") =>
+    Api.req("/api/bot/create", { method: "POST", body: { name, description } }),
+  myBots: () => Api.req("/api/bot/mine"),
+  rotateBotToken: (id) => Api.req(`/api/bot/${id}/token`, { method: "POST" }),
   markRead: (peer) => Api.req("/api/messages/read", { method: "POST", body: { peer } }),
   updates: (after = 0, gafter = 0) =>
     Api.req(`/api/messages/updates?after=${after}&gafter=${gafter}`),

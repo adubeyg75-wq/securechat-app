@@ -3,6 +3,7 @@ from flask import request
 from flask_socketio import emit, join_room
 
 import database as db
+import messaging
 import presence
 import push
 import serializers
@@ -103,6 +104,29 @@ def register_sockets(socketio):
                 },
             )
         return {"ok": True, "message": payload}
+
+    @socketio.on("bot:send")
+    def on_bot_send(data):
+        """Human -> bot plaintext message (bots need to read what users say)."""
+        me = _me()
+        data = data or {}
+        try:
+            peer = int(data.get("peer"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "peer must be a user id"}
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_LEN:
+            return {"ok": False, "error": "Invalid or missing text"}
+        target = db.query(
+            "SELECT id, username FROM users WHERE id = ? AND is_bot = TRUE", (peer,), one=True
+        )
+        if not target:
+            return {"ok": False, "error": "Bot not found"}
+        msg = messaging.deliver(
+            me["id"], target["id"], text, None,
+            msg_type="bot_in", client_msg_id=data.get("clientMsgId"), plain_body=text,
+        )
+        return {"ok": True, "message": msg}
 
     @socketio.on("message:read")
     def on_message_read(data):

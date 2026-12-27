@@ -2,6 +2,7 @@
 from flask import Blueprint, g, jsonify, request
 
 import database as db
+import messaging
 import serializers
 import security
 
@@ -93,6 +94,31 @@ def updates():
         messages=[serializers.message(r) for r in msgs],
         groupMessages=[serializers.group_message(r) for r in gmsgs],
     )
+
+
+@bp.post("/bot-send")
+@security.auth_required
+def send_to_bot():
+    """REST fallback when a human sends a plaintext message to a bot account."""
+    body = request.get_json(silent=True) or {}
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_LEN:
+        return jsonify(ok=False, error="text must be 1-20000 characters"), 400
+    try:
+        peer = int(body.get("peer"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="peer must be a user id"), 400
+    target = db.query(
+        "SELECT id, username FROM users WHERE id = ? AND is_bot = TRUE", (peer,), one=True
+    )
+    if not target:
+        return jsonify(ok=False, error="Bot not found"), 404
+
+    msg = messaging.deliver(
+        g.user["id"], target["id"], text, None,
+        msg_type="bot_in", client_msg_id=body.get("clientMsgId"), plain_body=text,
+    )
+    return jsonify(ok=True, message=msg)
 
 
 @bp.post("/read")

@@ -6,9 +6,10 @@ from flask_socketio import SocketIO
 
 import config
 import database as db
+import messaging
 import push
 import sockets
-from blueprints import auth, calls, groups, messages, push_api, users
+from blueprints import auth, bot_api, calls, groups, messages, push_api, users
 
 _cors = [o.strip() for o in config.CORS_ORIGINS.split(",") if o.strip()] or None
 
@@ -35,6 +36,7 @@ def create_app():
     app.register_blueprint(messages.bp)
     app.register_blueprint(groups.bp)
     app.register_blueprint(push_api.bp)
+    app.register_blueprint(bot_api.bp)
     app.register_blueprint(calls.bp)
 
     @app.get("/")
@@ -84,6 +86,7 @@ def create_app():
         return jsonify(ok=False, error="Payload too large"), 413
 
     socketio.init_app(app)
+    messaging.init_messaging(socketio)
     sockets.register_sockets(socketio)
     return app
 
