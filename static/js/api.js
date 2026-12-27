@@ -33,7 +33,8 @@ export const Api = {
   me: () => Api.req("/api/auth/me"),
   setKeys: (publicKey) => Api.req("/api/auth/keys", { method: "POST", body: { publicKey } }),
   users: () => Api.req("/api/users"),
-  conversation: (peer, after = 0) => Api.req(`/api/messages/conversation?peer=${peer}&after=${after}`),
+  conversation: (peer, { after = 0, before = 0, limit = 200 } = {}) =>
+    Api.req(`/api/messages/conversation?peer=${peer}&after=${after}&before=${before}&limit=${limit}`),
   sendMessage: (payload) => Api.req("/api/messages/send", { method: "POST", body: payload }),
   sendBotMessage: (peer, text, clientMsgId) =>
     Api.req("/api/messages/bot-send", { method: "POST", body: { peer, text, clientMsgId } }),
@@ -47,7 +48,8 @@ export const Api = {
   groups: () => Api.req("/api/groups"),
   createGroup: (payload) => Api.req("/api/groups", { method: "POST", body: payload }),
   groupKey: (id) => Api.req(`/api/groups/${id}/key`),
-  groupMessages: (id, after = 0) => Api.req(`/api/groups/${id}/messages?after=${after}`),
+  groupMessages: (id, { after = 0, before = 0, limit = 200 } = {}) =>
+    Api.req(`/api/groups/${id}/messages?after=${after}&before=${before}&limit=${limit}`),
   addMember: (id, payload) => Api.req(`/api/groups/${id}/members`, { method: "POST", body: payload }),
   removeMember: (id, userId) =>
     Api.req(`/api/groups/${id}/members/${userId}`, { method: "DELETE" }),

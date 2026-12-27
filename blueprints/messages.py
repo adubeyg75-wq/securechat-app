@@ -20,6 +20,7 @@ def _valid_payload(ciphertext, iv):
 def conversation():
     peer = request.args.get("peer", type=int)
     after = request.args.get("after", default=0, type=int) or 0
+    before = request.args.get("before", default=0, type=int) or 0
     limit = request.args.get("limit", default=200, type=int) or 200
     limit = max(1, min(limit, 500))
     if not peer:
@@ -27,13 +28,35 @@ def conversation():
     if peer == g.user["id"]:
         return jsonify(ok=False, error="Cannot chat with yourself"), 400
 
-    rows = db.query(
-        """SELECT * FROM messages
-           WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
-             AND id > ?
-           ORDER BY id ASC LIMIT ?""",
-        (g.user["id"], peer, peer, g.user["id"], after, limit),
-    )
+    if before:
+        # Oldest-first page of messages strictly older than `before`.
+        rows = db.query(
+            """SELECT * FROM (
+                 SELECT * FROM messages
+                   WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+                     AND id < ?
+                   ORDER BY id DESC LIMIT ?
+               ) ORDER BY id ASC""",
+            (g.user["id"], peer, peer, g.user["id"], before, limit),
+        )
+    elif after:
+        rows = db.query(
+            """SELECT * FROM messages
+               WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+                 AND id > ?
+               ORDER BY id ASC LIMIT ?""",
+            (g.user["id"], peer, peer, g.user["id"], after, limit),
+        )
+    else:
+        # Initial load: the most recent `limit` messages, oldest-first.
+        rows = db.query(
+            """SELECT * FROM (
+                 SELECT * FROM messages
+                   WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+                   ORDER BY id DESC LIMIT ?
+               ) ORDER BY id ASC""",
+            (g.user["id"], peer, peer, g.user["id"], limit),
+        )
     return jsonify(ok=True, messages=[serializers.message(r) for r in rows])
 
 

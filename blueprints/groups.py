@@ -187,11 +187,29 @@ def group_history(group_id):
     if not _is_member(group_id, g.user["id"]):
         return jsonify(ok=False, error="Not a member of this group"), 403
     after = request.args.get("after", default=0, type=int) or 0
+    before = request.args.get("before", default=0, type=int) or 0
     limit = max(1, min(request.args.get("limit", default=200, type=int) or 200, 500))
-    rows = db.query(
-        "SELECT * FROM group_messages WHERE group_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
-        (group_id, after, limit),
-    )
+    if before:
+        rows = db.query(
+            """SELECT * FROM (
+                 SELECT * FROM group_messages WHERE group_id = ? AND id < ?
+                 ORDER BY id DESC LIMIT ?
+               ) ORDER BY id ASC""",
+            (group_id, before, limit),
+        )
+    elif after:
+        rows = db.query(
+            "SELECT * FROM group_messages WHERE group_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
+            (group_id, after, limit),
+        )
+    else:
+        # Initial load: the most recent `limit` messages, oldest-first.
+        rows = db.query(
+            """SELECT * FROM (
+                 SELECT * FROM group_messages WHERE group_id = ? ORDER BY id DESC LIMIT ?
+               ) ORDER BY id ASC""",
+            (group_id, limit),
+        )
     return jsonify(ok=True, messages=[serializers.group_message(r) for r in rows])
 
 

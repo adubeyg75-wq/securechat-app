@@ -17,6 +17,8 @@ const state = {
   groupKeys: {}, // groupId -> CryptoKey
   groupKeysRaw: {}, // groupId -> Uint8Array
   unread: {},
+  hasMore: {},
+  loadingOlder: false,
   online: new Set(),
   socket: null,
   typingUntil: {},
@@ -371,10 +373,19 @@ function setHeader(name, sub, avatarName) {
   av.setAttribute("style", avatarStyle(avatarName || name));
 }
 
-async function loadHistory(type, id) {
+async function loadHistory(type, id, older = false) {
   const key = storeKey(type, id);
+  if (older && (state.loadingOlder || !state.hasMore[key])) return;
+  if (older) state.loadingOlder = true;
+  const box = $("#messages");
+  const prevHeight = box.scrollHeight;
+  const prevTop = box.scrollTop;
   try {
-    const res = type === "user" ? await Api.conversation(id) : await Api.groupMessages(id);
+    const ids = (state.messages[key] || []).filter((m) => m.id).map((m) => m.id);
+    const before = older && ids.length ? Math.min(...ids) : 0;
+    const res = type === "user"
+      ? await Api.conversation(id, { before, limit: 200 })
+      : await Api.groupMessages(id, { before, limit: 200 });
     const merged = new Map();
     (state.messages[key] || []).forEach((m) => merged.set(m.id ? "id:" + m.id : "c:" + m.clientMsgId, m));
     res.messages.forEach((m) => {
@@ -383,8 +394,18 @@ async function loadHistory(type, id) {
       merged.set(mk, existing ? { ...m, _plain: existing._plain } : m);
     });
     state.messages[key] = [...merged.values()].sort(sortMessages);
+    state.hasMore[key] = res.messages.length >= 200;
+    if (activeKey() !== key) return;
+    if (older) {
+      renderMessages(true);
+      box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
+    } else {
+      renderMessages();
+    }
   } catch (err) {
     toast("Could not load messages", err.message, "error");
+  } finally {
+    if (older) state.loadingOlder = false;
   }
 }
 
@@ -400,11 +421,19 @@ function msgKey(m) {
   return m.id ? "id:" + m.id : "c:" + m.clientMsgId;
 }
 
-function renderMessages() {
+function renderMessages(keepScroll = false) {
   const box = $("#messages");
   box.innerHTML = "";
   const key = activeKey();
   if (!key) return;
+  if (state.hasMore[key]) {
+    const more = document.createElement("button");
+    more.className = "load-older";
+    more.type = "button";
+    more.textContent = "Load older messages";
+    more.addEventListener("click", () => loadHistory(state.active.type, state.active.id, true));
+    box.appendChild(more);
+  }
   const arr = state.messages[key] || [];
   let lastDay = "";
   arr.forEach((m) => {
@@ -418,8 +447,16 @@ function renderMessages() {
     }
     box.appendChild(buildMessage(m));
   });
-  scrollToBottom(true);
+  if (!keepScroll) scrollToBottom(true);
 }
+
+$("#messages").addEventListener("scroll", (e) => {
+  const box = e.currentTarget;
+  const key = activeKey();
+  if (key && state.hasMore[key] && !state.loadingOlder && box.scrollTop < 40) {
+    loadHistory(state.active.type, state.active.id, true);
+  }
+});
 
 function buildMessage(m) {
   const out = m.senderId === state.user.id;
