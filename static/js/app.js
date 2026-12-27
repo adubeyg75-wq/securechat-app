@@ -418,7 +418,7 @@ function renderMessages() {
     }
     box.appendChild(buildMessage(m));
   });
-  scrollToBottom();
+  scrollToBottom(true);
 }
 
 function buildMessage(m) {
@@ -688,6 +688,8 @@ function paintUpsert(msg) {
   if (!isThisChat) return;
 
   const box = $("#messages");
+  const wasNearBottom = nearBottom(box);
+  const mine = msg.senderId === state.user.id;
   const fresh = buildMessage(msg);
   // A message can be keyed by its client id (optimistic) before the server
   // assigns a real id. Match on both so the optimistic bubble is reconciled
@@ -703,12 +705,18 @@ function paintUpsert(msg) {
     box.appendChild(fresh);
   }
   renderSidebar();
-  scrollToBottom();
+  // Only snap to bottom when the user is already near the bottom or they just
+  // sent a message themselves; otherwise let them keep reading older messages.
+  scrollToBottom(wasNearBottom || mine);
 }
 
-function scrollToBottom() {
+function nearBottom(box, threshold = 120) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < threshold;
+}
+
+function scrollToBottom(force = false) {
   const box = $("#messages");
-  box.scrollTop = box.scrollHeight;
+  if (force || nearBottom(box)) box.scrollTop = box.scrollHeight;
 }
 
 // ── Socket ───────────────────────────────────────────────────────────────────
