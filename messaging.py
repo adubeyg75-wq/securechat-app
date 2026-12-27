@@ -38,20 +38,27 @@ def deliver(sender_id, receiver_id, ciphertext, iv, msg_type="text", client_msg_
     row = db.query("SELECT * FROM messages WHERE id = ?", (msg_id,), one=True)
     payload = serializers.message(row)
 
-    emit_to(f"user:{receiver_id}", "message:new", payload)
-    emit_to(f"user:{sender_id}", "message:sent", payload)
+    try:
+        emit_to(f"user:{receiver_id}", "message:new", payload)
+        emit_to(f"user:{sender_id}", "message:sent", payload)
+    except Exception:
+        pass
 
-    if not presence.is_foreground(receiver_id):
-        sender = db.query("SELECT username FROM users WHERE id = ?", (sender_id,), one=True)
-        body = (plain_body or "New encrypted message")[:160]
-        push.send_to_user(
-            receiver_id,
-            {
-                "title": sender["username"] if sender else "New message",
-                "body": body,
-                "type": "message",
-                "senderId": str(sender_id),
-                "url": "/",
-            },
-        )
+    try:
+        if not presence.is_foreground(receiver_id):
+            sender = db.query("SELECT username FROM users WHERE id = ?", (sender_id,), one=True)
+            body = (plain_body or "New encrypted message")[:160]
+            push.send_to_user(
+                receiver_id,
+                {
+                    "title": sender["username"] if sender else "New message",
+                    "body": body,
+                    "type": "message",
+                    "senderId": str(sender_id),
+                    "url": "/",
+                },
+            )
+    except Exception:
+        # Never fail message delivery because push/notify failed.
+        pass
     return payload

@@ -203,12 +203,14 @@ def inbox():
 def _resolve_human(target):
     if target is None or target == "":
         return None
-    if isinstance(target, int) or (isinstance(target, str) and target.isdigit()):
-        row = db.query("SELECT id, username FROM users WHERE id = ? AND is_bot = FALSE", (int(target),), one=True)
-    else:
-        name = str(target).strip().lstrip("@")
-        row = db.query("SELECT id, username FROM users WHERE username = ? AND is_bot = FALSE", (name,), one=True)
-    return row
+    if isinstance(target, int):
+        return db.query("SELECT id, username FROM users WHERE id = ? AND is_bot = FALSE", (target,), one=True)
+    s = str(target).strip().lstrip("@")
+    if not s:
+        return None
+    if s.isdigit():
+        return db.query("SELECT id, username FROM users WHERE id = ? AND is_bot = FALSE", (int(s),), one=True)
+    return db.query("SELECT id, username FROM users WHERE username = ? AND is_bot = FALSE", (s,), one=True)
 
 
 @bp.post("/send")
@@ -216,12 +218,22 @@ def _resolve_human(target):
 @security.rate_limit(120, 60)
 def send():
     body = request.get_json(silent=True) or {}
-    text = body.get("text")
+    text = body.get("text") or body.get("message") or body.get("body")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_LEN:
-        return jsonify(ok=False, error="text must be 1-20000 characters"), 400
-    target = _resolve_human(body.get("to") or body.get("userId") or body.get("username"))
+        return jsonify(ok=False, error="text must be 1-20000 characters (use field 'text')"), 400
+
+    # Accept common field names so integrations don't have to guess.
+    raw_target = None
+    for key in ("to", "userId", "username", "recipient", "peer", "recipientId",
+                "toId", "targetId", "receiver_id", "recipient_id", "user_id"):
+        val = body.get(key)
+        if val is not None and val != "":
+            raw_target = val
+            break
+    target = _resolve_human(raw_target)
     if not target:
-        return jsonify(ok=False, error="Recipient not found (or is a bot)"), 404
+        return jsonify(ok=False, error="Recipient not found (or is a bot). Use JSON: {\"to\":\"username_or_id\",\"text\":\"...\"}"), 404
+
     msg = messaging.deliver(
         g.bot["id"], target["id"], text, None,
         msg_type="bot", plain_body=text,
