@@ -1,7 +1,7 @@
 """SecureChat web application (Flask + Flask-SocketIO)."""
 import os
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 from flask_socketio import SocketIO
 
 import config
@@ -41,7 +41,9 @@ def create_app():
 
     @app.get("/")
     def index():
-        return send_from_directory(app.static_folder, "index.html")
+        resp = send_from_directory(app.static_folder, "index.html")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     @app.get("/sw.js")
     def service_worker():
@@ -52,7 +54,9 @@ def create_app():
 
     @app.get("/manifest.webmanifest")
     def manifest():
-        return send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
+        resp = send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     @app.get("/.well-known/assetlinks.json")
     def assetlinks():
@@ -69,6 +73,10 @@ def create_app():
 
     @app.after_request
     def security_headers(resp):
+        # Prevent stale JS/CSS from sticking after deploys (TWA/Chrome caches hard).
+        p = request.path
+        if p == "/" or p.endswith(".js") or p.endswith(".css") or p.endswith(".webmanifest") or p.endswith(".html"):
+            resp.headers.setdefault("Cache-Control", "no-cache")
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
