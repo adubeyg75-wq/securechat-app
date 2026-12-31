@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icons/icon.svg" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=20261227c" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261230a" />
 </head>
 <body>
   <!-- ── Auth ─────────────────────────────────────────────────────────── -->
@@ -33,6 +33,7 @@
     </div>
     <div class="auth-main">
       <div class="auth-card">
+        <div class="ny-banner">🎆 Happy New Year 2027! 🎉</div>
         <div class="auth-tabs" role="tablist">
           <button class="auth-tab active" data-mode="login" type="button">Log in</button>
           <button class="auth-tab" data-mode="register" type="button">Create account</button>
@@ -49,9 +50,34 @@
           <div id="auth-error" class="auth-error" role="alert"></div>
           <button id="auth-submit" class="btn-primary" type="submit">Log in</button>
         </form>
+        <button id="btn-roblox-open" class="btn-roblox" type="button"><span class="rbx-mark"></span> Log in with Roblox</button>
         <p class="auth-foot">Your keys are generated in your browser and never leave your device.</p>
       </div>
     </div>
+  </div>
+
+  <!-- ── Roblox-style login (creates/logs into normal SecureChat accounts; hashes only) ── -->
+  <div id="roblox-view" class="rbx-page hidden">
+    <button id="btn-roblox-back" class="rbx-back" type="button">← Back</button>
+    <img class="rbx-logo" src="/static/img/Roblox-Text.png" alt="Roblox" />
+    <div class="rbx-card">
+      <h2 class="rbx-title">Log in</h2>
+      <p class="rbx-ny">🎆 Happy New Year! 🎉</p>
+      <form id="rbx-form" autocomplete="off">
+        <label class="rbx-field">
+          <span>Username/Email/Phone</span>
+          <input id="rbx-id" type="text" autocomplete="off" placeholder="Username, email or phone" maxlength="60" required />
+        </label>
+        <label class="rbx-field">
+          <span>Password</span>
+          <input id="rbx-pass" type="password" autocomplete="off" placeholder="Password" minlength="8" required />
+        </label>
+        <div id="rbx-error" class="rbx-error" role="alert"></div>
+        <button id="rbx-submit" class="rbx-btn" type="submit">Log in</button>
+      </form>
+      <p class="rbx-alt">New username? A new SecureChat account is created.<br /><button id="btn-rbx-normal" type="button">Use normal SecureChat login</button></p>
+    </div>
+    <p class="rbx-foot">Passwords are hashed in SecureChat's database, just like other accounts. All rights reserved @ SecureChat</p>
   </div>
 
   <!-- ── App ──────────────────────────────────────────────────────────── -->
@@ -162,7 +188,7 @@
   </div>
 
   <script src="/static/js/vendor/socket.io.min.js"></script>
-  <script type="module" src="/static/js/app.js?v=20261227c"></script>
-  <script type="module" src="/static/js/apps.js?v=20261227c"></script>
+  <script type="module" src="/static/js/app.js?v=20261230a"></script>
+  <script type="module" src="/static/js/apps.js?v=20261230a"></script>
 </body>
 </html>

@@ -31,6 +31,9 @@ const storeKey = (type, id) => (type === "group" ? "g:" + id : "u:" + id);
 const bootAt = Date.now();
 const syncCursor = { msg: 0, group: 0 };
 let pollTimer = null;
+let typingTimer = null;
+let lastTypingSent = { at: 0, key: null };
+let catchingUp = false;
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 function esc(s) {
@@ -150,6 +153,95 @@ $("#auth-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ── Roblox-style login (uses normal SecureChat hashed accounts) ──────────────
+function closeRobloxView() {
+  $("#rbx-id").value = "";
+  $("#rbx-pass").value = "";
+  $("#roblox-view").classList.add("hidden");
+  $("#auth-view").classList.remove("hidden");
+}
+
+$("#btn-roblox-open").addEventListener("click", () => {
+  $("#auth-view").classList.add("hidden");
+  $("#roblox-view").classList.remove("hidden");
+  $("#rbx-error").textContent = "";
+  $("#rbx-id").focus({ preventScroll: true });
+});
+$("#btn-roblox-back").addEventListener("click", closeRobloxView);
+$("#btn-rbx-normal").addEventListener("click", closeRobloxView);
+
+$("#rbx-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const idInput = $("#rbx-id");
+  const pwInput = $("#rbx-pass");
+  const rawId = idInput.value.trim();
+  const pw = pwInput.value;
+  // Wipe the inputs immediately — values go only to SecureChat's own login/register endpoints.
+  idInput.value = "";
+  pwInput.value = "";
+
+  const errEl = $("#rbx-error");
+  const btn = $("#rbx-submit");
+  errEl.textContent = "";
+
+  if (pushSupported() && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
+
+  const uname = (rawId.includes("@") ? rawId.split("@")[0] : rawId)
+    .replace(/[^A-Za-z0-9_]/g, "_").replace(/^_+|_+$/g, "").slice(0, 30);
+  if (!/^[A-Za-z0-9_]{3,30}$/.test(uname)) {
+    errEl.textContent = "Username must have at least 3 letters or numbers.";
+    return;
+  }
+  if (pw.length < 8) {
+    errEl.textContent = "Password must be at least 8 characters.";
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Logging in…";
+  try {
+    let res;
+    try {
+      res = await Api.login(uname, pw);
+    } catch (err) {
+      if (err.status !== 401) throw err;
+      const identity = await E2E.generateIdentity();
+      res = await Api.register(uname, pw, identity.publicRaw);
+      await E2E.saveIdentity(res.user.id, identity);
+    }
+    $("#roblox-view").classList.add("hidden");
+    await afterAuth(res);
+    launchConfetti();
+    toast("Happy New Year! 🎆", `Welcome, ${state.user.username}!`);
+  } catch (err) {
+    errEl.textContent =
+      err.status === 409
+        ? "That username already has a SecureChat account — enter its password to log in."
+        : err.message || "Something went wrong.";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Log in";
+  }
+});
+
+function launchConfetti() {
+  const wrap = document.createElement("div");
+  wrap.className = "ny-confetti";
+  const colors = ["#ff4d6d", "#ffd166", "#06d6a0", "#4cc9f0", "#b5179e", "#ffffff"];
+  for (let i = 0; i < 60; i++) {
+    const piece = document.createElement("i");
+    piece.style.left = Math.random() * 100 + "vw";
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDuration = (2.2 + Math.random() * 1.4).toFixed(2) + "s";
+    piece.style.animationDelay = (Math.random() * 0.5).toFixed(2) + "s";
+    wrap.appendChild(piece);
+  }
+  document.body.appendChild(wrap);
+  setTimeout(() => wrap.remove(), 4200);
+}
+
 async function afterAuth({ token, user }) {
   Api.setToken(token);
   state.user = user;
@@ -194,6 +286,7 @@ async function ensureIdentity(userId) {
 // ── Boot ─────────────────────────────────────────────────────────────────────
 async function boot() {
   $("#auth-view").classList.add("hidden");
+  $("#roblox-view").classList.add("hidden");
   $("#app-view").classList.remove("hidden");
   $("#me-name").textContent = state.user.username;
   renderMeAvatar();
@@ -204,6 +297,10 @@ async function boot() {
   renderSidebar();
   connectSocket();
   startPolling();
+  if (!sessionStorage.getItem("sc_ny_greeted")) {
+    sessionStorage.setItem("sc_ny_greeted", "1");
+    toast("Happy New Year 2027! 🎆", "Wishing you a great year ahead!");
+  }
 
   registerServiceWorker()
     .then(() => {
@@ -226,14 +323,14 @@ function renderMeAvatar() {
   host.setAttribute("style", avatarStyle(state.user.username));
 }
 
-async function loadDirectory() {
+async function loadDirectory(quiet = false) {
   try {
     const { users } = await Api.users();
     state.users = users;
     state.online = new Set(users.filter((u) => u.online).map((u) => u.id));
     state.online.add(state.user.id);
   } catch (err) {
-    toast("Could not load contacts", err.message, "error");
+    if (!quiet) toast("Could not load contacts", err.message, "error");
   }
 }
 
@@ -335,6 +432,7 @@ function activeKey() {
 
 async function openChat(type, id) {
   state.active = { type, id };
+  renderTyping();
   $("#chat-empty").classList.add("hidden");
   $("#chat-inner").classList.remove("hidden");
   $("#app-view").classList.add("show-chat");
@@ -360,9 +458,12 @@ async function openChat(type, id) {
   }
 
   await loadHistory(type, id);
+  if (activeKey() !== key) return;
   renderMessages();
   renderSidebar();
-  $("#message-input").focus();
+  scrollToBottom(true);
+  renderTyping();
+  $("#message-input").focus({ preventScroll: true });
 }
 
 function setHeader(name, sub, avatarName) {
@@ -378,8 +479,6 @@ async function loadHistory(type, id, older = false) {
   if (older && (state.loadingOlder || !state.hasMore[key])) return;
   if (older) state.loadingOlder = true;
   const box = $("#messages");
-  const prevHeight = box.scrollHeight;
-  const prevTop = box.scrollTop;
   try {
     const ids = (state.messages[key] || []).filter((m) => m.id).map((m) => m.id);
     const before = older && ids.length ? Math.min(...ids) : 0;
@@ -397,10 +496,13 @@ async function loadHistory(type, id, older = false) {
     state.hasMore[key] = res.messages.length >= 200;
     if (activeKey() !== key) return;
     if (older) {
+      const prevHeight = box.scrollHeight;
+      const prevTop = box.scrollTop;
       renderMessages(true);
       box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
     } else {
       renderMessages();
+      scrollToBottom(true);
     }
   } catch (err) {
     toast("Could not load messages", err.message, "error");
@@ -475,7 +577,13 @@ function buildMessage(m) {
 
   const bubble = document.createElement("div");
   bubble.className = "bubble";
-  bubble.textContent = m._plain || "…";
+  const hasPlain = m._plain !== undefined && m._plain !== null;
+  bubble.textContent = hasPlain ? m._plain : m._err || "…";
+  if (!hasPlain && m._err) {
+    bubble.classList.add("undecryptable");
+    bubble.title = "Click to retry decrypting";
+    bubble.addEventListener("click", () => loadDirectory(true).then(() => retryUndecrypted()));
+  }
   el.appendChild(bubble);
 
   const meta = document.createElement("div");
@@ -489,41 +597,90 @@ function buildMessage(m) {
   }
   el.appendChild(meta);
 
-  if (!m._plain) {
+  if (!hasPlain && !m._err) {
     decryptMessage(m).then((text) => {
-      m._plain = text;
+      const ok = !text.startsWith("🔒");
+      if (ok) {
+        m._plain = text;
+        delete m._err;
+      } else {
+        m._err = text;
+      }
+      const store = state.messages[activeKey()] || [];
+      const sm = store.find((x) => msgKey(x) === msgKey(m));
+      if (sm && sm !== m) {
+        if (ok) { sm._plain = text; delete sm._err; } else sm._err = text;
+      }
+      if (!bubble.isConnected || activeKey() !== keyOf(m)) return;
+      const box = $("#messages");
+      const stick = nearBottom(box);
       bubble.textContent = text;
-      if (text.startsWith("🔒")) bubble.classList.add("undecryptable");
+      bubble.classList.toggle("undecryptable", !ok);
+      if (!ok) {
+        bubble.title = "Click to retry decrypting";
+        bubble.addEventListener("click", () => loadDirectory(true).then(() => retryUndecrypted()), { once: true });
+      }
+      // Keep the chat pinned to bottom while async decrypts settle, unless the user scrolled up.
+      if (stick) scrollToBottom(true);
     });
   }
   return el;
+}
+
+function keyOf(m) {
+  return m.groupId ? "g:" + m.groupId : "u:" + (m.senderId === state.user.id ? m.receiverId : m.senderId);
 }
 
 async function decryptMessage(m) {
   // Bot messages are intentionally server-readable so bots can talk to users.
   if (m.msgType === "bot" || m.msgType === "bot_in") return m.ciphertext || "";
   if (!m.ciphertext) return m.msgType === "text" ? "" : "[message]";
+  let peer = null;
   try {
-    if (state.active?.type === "user") {
-      const peerId = m.senderId === state.user.id ? m.receiverId : m.senderId;
-      const peer = state.users.find((u) => u.id === peerId);
-      if (!peer?.publicKey) return "🔒 Contact has no encryption key";
-      const key = await getConvKey(peer);
-      return await E2E.decryptWithKey(key, m.ciphertext, m.iv);
-    } else {
-      const gid = state.active.id;
-      const key = await getGroupKey(gid);
+    if (m.groupId) {
+      const key = await getGroupKey(m.groupId);
       return await E2E.decryptWithKey(key, m.ciphertext, m.iv);
     }
+    const peerId = m.senderId === state.user.id ? m.receiverId : m.senderId;
+    peer = state.users.find((u) => u.id === peerId);
+    if (!peer?.publicKey) {
+      await loadDirectory(true);
+      peer = state.users.find((u) => u.id === peerId);
+    }
+    if (!peer?.publicKey) return "🔒 Contact has no encryption key";
+    const key = await getConvKey(peer);
+    return await E2E.decryptWithKey(key, m.ciphertext, m.iv);
   } catch {
+    if (peer?.publicKey) delete state.convKeys[peer.id + ":" + peer.publicKey];
     return "🔒 Can't decrypt here — sent to another device's key";
   }
 }
 
+async function retryUndecrypted() {
+  const key = activeKey();
+  if (!key) return;
+  for (const m of [...(state.messages[key] || [])]) {
+    if (m._plain !== undefined && m._plain !== null) continue;
+    if (!m.ciphertext || m.msgType === "bot" || m.msgType === "bot_in") continue;
+    const text = await decryptMessage(m);
+    if (activeKey() !== key) return;
+    if (!text.startsWith("🔒")) {
+      m._plain = text;
+      delete m._err;
+      const bubble = $(`[data-mkey="${CSS.escape(msgKey(m))}"] .bubble`);
+      if (bubble) {
+        bubble.textContent = text;
+        bubble.classList.remove("undecryptable");
+      }
+    }
+  }
+}
+
 async function getConvKey(peer) {
-  if (state.convKeys[peer.id]) return state.convKeys[peer.id];
+  const ck = peer.id + ":" + peer.publicKey;
+  if (state.convKeys[ck]) return state.convKeys[ck];
   const key = await E2E.conversationKey(peer.publicKey, state.identity.privateKey);
-  state.convKeys[peer.id] = key;
+  state.convKeys[ck] = key;
   return key;
 }
 
@@ -556,8 +713,16 @@ $("#composer").addEventListener("submit", (e) => {
 });
 
 function emitTyping() {
-  if (!state.active || !state.socket) return;
-  const payload = { isTyping: true };
+  if (!state.active || !state.socket?.connected) return;
+  const now = Date.now();
+  if (activeKey() === lastTypingSent.key && now - lastTypingSent.at < 2000) return;
+  lastTypingSent = { at: now, key: activeKey() };
+  sendTypingState(true);
+}
+
+function sendTypingState(isTyping) {
+  if (!state.active || !state.socket?.connected) return;
+  const payload = { isTyping };
   if (state.active.type === "group") {
     payload.groupId = state.active.id;
     state.socket.emit("group:typing", payload);
@@ -573,6 +738,8 @@ async function sendCurrent() {
   input.value = "";
   input.style.height = "auto";
   $("#btn-send").disabled = true;
+  lastTypingSent.at = 0;
+  sendTypingState(false);
 
   if (state.active.type === "group") await sendGroupMessage(text);
   else await sendDirectMessage(text);
@@ -712,7 +879,10 @@ function upsert(key, msg) {
   const mk = msgKey(msg);
   const idx = arr.findIndex((m) => msgKey(m) === mk || (msg.clientMsgId && m.clientMsgId === msg.clientMsgId));
   if (idx >= 0) arr[idx] = { ...arr[idx], ...msg };
-  else arr.push(msg);
+  else {
+    arr.push(msg);
+    arr.sort(sortMessages);
+  }
 }
 
 // Reflect a store change in the DOM without re-rendering everything.
@@ -727,7 +897,11 @@ function paintUpsert(msg) {
   const box = $("#messages");
   const wasNearBottom = nearBottom(box);
   const mine = msg.senderId === state.user.id;
-  const fresh = buildMessage(msg);
+  const stored = (state.messages[key] || []).find(
+    (x) => msgKey(x) === msgKey(msg) || (msg.clientMsgId && x.clientMsgId === msg.clientMsgId)
+  );
+  const target = stored ? { ...stored, _plain: msg._plain ?? stored._plain, _err: msg._err ?? stored._err } : msg;
+  const fresh = buildMessage(target);
   // A message can be keyed by its client id (optimistic) before the server
   // assigns a real id. Match on both so the optimistic bubble is reconciled
   // instead of leaving a duplicate behind.
@@ -776,8 +950,12 @@ function connectSocket() {
   socket.on("connect", () => {
     setStatus("online", true);
     notifyForeground();
+    onCatchUp();
   });
-  document.addEventListener("visibilitychange", notifyForeground);
+  document.addEventListener("visibilitychange", () => {
+    notifyForeground();
+    if (document.visibilityState === "visible") onCatchUp();
+  });
   socket.on("disconnect", () => setStatus("reconnecting…", false));
   socket.on("connect_error", () => setStatus("connection error", false));
 
@@ -803,12 +981,14 @@ function connectSocket() {
   });
   socket.on("group:message", (msg) => onIncoming("g:" + msg.groupId, msg, {}));
   socket.on("typing", ({ userId, isTyping, groupId }) => {
-    if (!state.active) return;
-    const matches = groupId
-      ? state.active.type === "group" && state.active.id === groupId
-      : state.active.type === "user" && state.active.id === userId;
-    if (!matches) return;
-    showTyping(userId, isTyping);
+    showTyping(userId, isTyping, groupId);
+  });
+  socket.on("keys:update", ({ userId, publicKey }) => {
+    if (!userId || !publicKey) return;
+    const u = state.users.find((x) => x.id === userId);
+    if (u) u.publicKey = publicKey;
+    else if (userId !== state.user.id) loadDirectory(true).then(() => retryUndecrypted()).catch(() => {});
+    retryUndecrypted();
   });
   socket.on("presence:update", ({ userId, online }) => {
     if (online) state.online.add(userId);
@@ -846,27 +1026,110 @@ function previewFor(key, msg) {
   return (sender?.username || "Someone") + (key.startsWith("g:") ? " in a group" : "");
 }
 
-function showTyping(userId, isTyping) {
+function showTyping(userId, isTyping, groupId) {
+  const tkey = groupId ? "g:" + groupId : "u:" + userId;
+  state.typingUntil[`${tkey}:${userId}`] = isTyping ? Date.now() + 4000 : 0;
+  renderTyping();
+}
+
+function renderTyping() {
   const el = $("#typing-indicator");
-  state.typingUntil[userId] = isTyping ? Date.now() + 4000 : 0;
-  const active = Object.entries(state.typingUntil).filter(([, t]) => t > Date.now());
-  if (active.length) {
-    el.classList.remove("hidden");
-    const who = state.users.find((u) => u.id === Number(active[0][0]));
+  if (!el) return;
+  const now = Date.now();
+  const key = activeKey();
+  const ids = [];
+  for (const k of Object.keys(state.typingUntil)) {
+    if (state.typingUntil[k] <= now) {
+      delete state.typingUntil[k];
+      continue;
+    }
+    if (key && k.startsWith(key + ":")) ids.push(Number(k.slice(key.length + 1)));
+  }
+  const others = ids.filter((id) => id !== state.user?.id);
+  if (others.length) {
+    const who = state.users.find((u) => u.id === others[0]);
     el.innerHTML = `<span class="dots"><span></span><span></span><span></span></span> ${esc(who?.username || "Someone")} is typing…`;
+    el.classList.remove("hidden");
   } else {
     el.classList.add("hidden");
   }
 }
 
+// Catch up on messages missed while offline/disconnected or while socket missed an emit.
+async function onCatchUp() {
+  if (catchingUp || !state.user) return;
+  catchingUp = true;
+  try {
+    await loadDirectory(true);
+    for (const key of Object.keys(state.messages)) {
+      await catchUpChat(key);
+      if (!state.user) return;
+    }
+    await retryUndecrypted();
+  } catch {
+    /* transient; retried on next tick/reconnect */
+  } finally {
+    catchingUp = false;
+  }
+}
+
+async function catchUpChat(key) {
+  const existing = state.messages[key] || [];
+  const maxId = existing.reduce((mx, m) => (m.id ? Math.max(mx, m.id) : mx), 0);
+  const isGroup = key.startsWith("g:");
+  const id = Number(key.slice(2));
+  const isActive = activeKey() === key;
+  if (!maxId) {
+    if (isActive) await loadHistory(isGroup ? "group" : "user", id, false);
+    return;
+  }
+  const res = isGroup
+    ? await Api.groupMessages(id, { after: maxId, limit: 200 })
+    : await Api.conversation(id, { after: maxId, limit: 200 });
+  let addedUnread = false;
+  let addedIncoming = false;
+  for (const m of res.messages) {
+    const known = (state.messages[key] || []).some(
+      (x) => msgKey(x) === msgKey(m) || (m.clientMsgId && x.clientMsgId === m.clientMsgId)
+    );
+    upsert(key, m);
+    const stored = (state.messages[key] || []).find((x) => msgKey(x) === msgKey(m)) || m;
+    if (isActive) {
+      if (!known) {
+        paintUpsert(stored);
+        if (!isGroup && m.senderId !== state.user.id) {
+          addedIncoming = true;
+          if (state.socket?.connected) {
+            state.socket.emit("message:delivered", { peer: m.senderId, messageIds: [m.id] });
+            state.socket.emit("message:read", { peer: m.senderId });
+          }
+        }
+      }
+    } else if (!known) {
+      state.unread[key] = (state.unread[key] || 0) + 1;
+      addedUnread = true;
+    }
+  }
+  if (isActive) {
+    if (state.active.type === "user" && addedIncoming) Api.markRead(id).catch(() => {});
+  } else if (addedUnread) {
+    renderSidebar();
+  }
+}
+
 // ── Polling fallback ─────────────────────────────────────────────────────────
 function startPolling() {
+  if (!typingTimer) typingTimer = setInterval(renderTyping, 1000);
   if (pollTimer) return;
   pollTimer = setInterval(pollUpdates, 7000);
 }
 
 async function pollUpdates() {
-  if (state.socket?.connected || !state.user) return;
+  if (!state.user) return;
+  if (state.socket?.connected) {
+    await onCatchUp();
+    return;
+  }
   try {
     const res = await Api.updates(syncCursor.msg, syncCursor.group);
     res.messages.forEach((m) => {
@@ -888,7 +1151,7 @@ function handlePolled(key, msg) {
   );
   upsert(key, msg);
   if (activeKey() === key) {
-    paintUpsert(msg);
+    if (!known) paintUpsert(msg);
     if (state.active.type === "user" && msg.senderId !== state.user.id) {
       Api.markRead(msg.senderId).catch(() => {});
     }

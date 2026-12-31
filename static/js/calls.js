@@ -179,6 +179,26 @@ function cleanup() {
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
+function mediaErrorText(err, video) {
+  const kind = video ? "Camera/microphone" : "Microphone";
+  switch (err?.name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return "Permission denied. Allow microphone/camera access in your browser settings and try again.";
+    case "NotFoundError":
+      return video
+        ? "No camera (or microphone) found on this device. Try a voice call instead."
+        : "No microphone found on this device. Check that a microphone is plugged in and enabled.";
+    case "OverconstrainedError":
+      return `${kind} doesn't support the requested settings. Try a voice call or another device.`;
+    case "NotReadableError":
+    case "AbortError":
+      return `${kind} couldn't start — it may be used by another app (like Zoom or Teams). Close it and retry.`;
+    default:
+      return err?.message || `${kind} access failed.`;
+  }
+}
+
 export async function startCall(peer, video = false) {
   if (call) return ctx.toast("Already in a call");
   if (!navigator.mediaDevices?.getUserMedia) return ctx.toast("Calls not supported", "This browser can't access the microphone.", "error");
@@ -201,7 +221,7 @@ export async function startCall(peer, video = false) {
       }
     }, RING_TIMEOUT_MS);
   } catch (err) {
-    ctx.toast("Call failed", err.name === "NotAllowedError" ? "Microphone/camera permission denied." : err.message, "error");
+    ctx.toast("Call failed", mediaErrorText(err, video), "error");
     hangup("error");
   }
 }
@@ -222,7 +242,7 @@ async function accept() {
     await call.pc.setLocalDescription(answer);
     ctx.getSocket()?.emit("call:answer", { peer: call.peerId, sdp: call.pc.localDescription });
   } catch (err) {
-    ctx.toast("Call failed", err.name === "NotAllowedError" ? "Microphone/camera permission denied." : err.message, "error");
+    ctx.toast("Call failed", mediaErrorText(err, call?.video), "error");
     hangup("error");
   }
 }

@@ -88,11 +88,11 @@ input, textarea { font-family: inherit; }
 .auth-foot { color: var(--muted); font-size: 12px; text-align: center; margin: 18px 0 0; line-height: 1.5; }
 
 /* ── App shell ─────────────────────────────────────────────────────── */
-.app { display: grid; grid-template-columns: 360px 1fr 0; height: 100vh; transition: grid-template-columns 0.25s; }
+.app { display: grid; grid-template-columns: 360px 1fr 0; grid-template-rows: minmax(0, 1fr); height: 100vh; transition: grid-template-columns 0.25s; }
 .app.info-open { grid-template-columns: 360px 1fr 340px; }
 .sidebar {
   background: var(--panel); backdrop-filter: blur(16px); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; min-width: 0;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
 }
 .sidebar-head {
   display: flex; align-items: center; justify-content: space-between; padding: 16px 18px;
@@ -142,7 +142,7 @@ input, textarea { font-family: inherit; }
 .bot-token { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; background: rgba(0,0,0,.35); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; color: var(--text); margin: 10px 0 14px; }
 
 /* ── Chat panel ────────────────────────────────────────────────────── */
-.chat { position: relative; display: flex; flex-direction: column; min-width: 0; background: rgba(8, 11, 20, 0.4); }
+.chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: rgba(8, 11, 20, 0.4); }
 .empty { flex: 1; display: grid; place-items: center; }
 .empty-inner { text-align: center; max-width: 380px; padding: 24px; }
 .empty-inner .logo-badge { margin: 0 auto 20px; }
@@ -152,13 +152,13 @@ input, textarea { font-family: inherit; }
 .chat-inner { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .chat-head {
   display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--border);
-  background: var(--panel); backdrop-filter: blur(16px);
+  background: var(--panel); backdrop-filter: blur(16px); flex-shrink: 0;
 }
 .chat-head .avatar { width: 42px; height: 42px; }
 .peer-meta { flex: 1; min-width: 0; }
 .peer-name { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head .back { display: none; }
-.messages { flex: 1; overflow-y: auto; padding: 24px 7% 12px; display: flex; flex-direction: column; gap: 4px; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 7% 12px; display: flex; flex-direction: column; gap: 4px; }
 .load-older { align-self: center; background: rgba(255,255,255,.06); color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 7px 16px; font-size: 12.5px; margin: 6px 0 10px; }
 .load-older:hover { color: var(--text); background: rgba(255,255,255,.1); }
 .day-sep { text-align: center; margin: 14px 0 6px; }
@@ -180,7 +180,7 @@ input, textarea { font-family: inherit; }
 .ticks.read { color: var(--accent-2); }
 .ticks.sending { color: var(--muted); }
 .bubble.undecryptable { opacity: 0.72; font-style: italic; }
-.typing { padding: 4px 7% 6px; color: var(--muted); font-size: 13px; }
+.typing { padding: 4px 7% 6px; color: var(--muted); font-size: 13px; flex-shrink: 0; }
 .typing .dots span {
   display: inline-block; width: 5px; height: 5px; margin: 0 1px; border-radius: 50%; background: var(--muted);
   animation: blink 1.2s infinite;
@@ -190,7 +190,7 @@ input, textarea { font-family: inherit; }
 @keyframes blink { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
 .composer {
   display: flex; align-items: flex-end; gap: 10px; padding: 14px 20px calc(14px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border); background: var(--panel); backdrop-filter: blur(16px);
+  border-top: 1px solid var(--border); background: var(--panel); backdrop-filter: blur(16px); flex-shrink: 0;
 }
 .composer textarea {
   flex: 1; resize: none; max-height: 150px; padding: 12px 15px; border-radius: 14px; border: 1px solid var(--border-strong);
@@ -410,3 +410,57 @@ input, textarea { font-family: inherit; }
 .call-btn.hangup { background: var(--danger); }
 .call-btn.accept { background: var(--ok); }
 .call-btn.hidden, .icon-btn.hidden { display: none; }
+
+/* ── Happy New Year & Roblox-style login (uses normal hashed SecureChat accounts) ── */
+.ny-banner {
+  text-align: center; font-size: 13px; font-weight: 600; color: #ffe8a3;
+  background: linear-gradient(90deg, rgba(255, 77, 109, 0.18), rgba(255, 209, 102, 0.2), rgba(6, 214, 160, 0.16));
+  border: 1px solid rgba(255, 209, 102, 0.35); border-radius: 12px; padding: 8px 10px; margin-bottom: 16px;
+}
+.btn-roblox {
+  width: 100%; margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.06); color: var(--text); font-size: 14px; font-weight: 700; transition: 0.2s;
+}
+.btn-roblox:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.25); }
+.rbx-mark { display: inline-block; width: 11px; height: 11px; border: 3px solid #ff4757; transform: rotate(12deg); border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.rbx-page {
+  position: fixed; inset: 0; z-index: 90; overflow-y: auto;
+  background: linear-gradient(rgba(15, 16, 18, 0.25), rgba(15, 16, 18, 0.4)), url("/static/img/Roblox_BG.png") center / cover no-repeat #232527;
+  display: flex; flex-direction: column; align-items: center; padding: 5vh 16px 14px;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #f2f2f2;
+}
+.rbx-back {
+  position: fixed; top: 16px; left: 16px; z-index: 3; background: rgba(0, 0, 0, 0.45); color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; padding: 8px 13px; font-size: 13px;
+}
+.rbx-back:hover { background: rgba(0, 0, 0, 0.65); }
+.rbx-logo { width: 240px; max-width: 62vw; height: auto; flex-shrink: 0; margin-bottom: 5vh; filter: drop-shadow(0 3px 12px rgba(0, 0, 0, 0.45)); }
+.rbx-card {
+  width: 100%; max-width: 390px; background: rgba(35, 37, 39, 0.96); border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px; padding: 28px 28px 22px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+.rbx-title { text-align: center; font-size: 24px; font-weight: 700; margin: 0 0 8px; }
+.rbx-ny { text-align: center; font-size: 13px; color: #ffd166; margin: 0 0 20px; }
+.rbx-field { display: block; margin-bottom: 16px; }
+.rbx-field span { display: block; font-size: 14px; font-weight: 700; color: #e8e8e8; margin-bottom: 8px; }
+.rbx-field input {
+  width: 100%; padding: 12px 14px; border-radius: 6px; border: 1px solid #5a5d61;
+  background: #2c2e30; color: #fff; font-size: 14px; outline: none; transition: border-color 0.15s;
+}
+.rbx-field input:focus { border-color: #4d9fff; }
+.rbx-error { color: #ff6b6b; font-size: 12.5px; min-height: 18px; margin-bottom: 8px; text-align: center; }
+.rbx-btn {
+  width: 100%; padding: 12px; border: 0; border-radius: 6px; background: #00b06f; color: #fff;
+  font-size: 15px; font-weight: 700; transition: 0.15s;
+}
+.rbx-btn:hover { filter: brightness(1.08); }
+.rbx-btn:disabled { opacity: 0.6; cursor: default; }
+.rbx-alt { text-align: center; font-size: 12px; color: #b5b7ba; margin: 18px 0 0; line-height: 1.7; }
+.rbx-alt button { background: none; border: 0; color: #7db4ff; text-decoration: underline; font-size: 12px; padding: 0; }
+.rbx-foot {
+  margin: auto 0 0; padding-top: 26px; width: 100%; text-align: center;
+  font-size: 10.5px; color: rgba(255, 255, 255, 0.78); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+.ny-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 300; overflow: hidden; }
+.ny-confetti i { position: absolute; top: -14px; width: 8px; height: 13px; border-radius: 2px; animation: ny-fall 3s linear forwards; }
+@keyframes ny-fall { to { transform: translateY(105vh) rotate(600deg); opacity: 0.6; } }

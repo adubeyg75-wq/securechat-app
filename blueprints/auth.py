@@ -1,5 +1,5 @@
 """Authentication routes: register, login, me."""
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 import database as db
 import security
@@ -70,5 +70,10 @@ def set_keys():
     public_key = body.get("publicKey") or ""
     if not (40 <= len(public_key) <= 200):
         return jsonify(ok=False, error="Invalid public key"), 400
+    prev = db.query("SELECT public_key FROM users WHERE id = ?", (g.user["id"],), one=True)
     db.execute("UPDATE users SET public_key = ? WHERE id = ?", (public_key, g.user["id"]))
+    if (prev["public_key"] if prev else None) != public_key:
+        sio = current_app.extensions.get("socketio")
+        if sio is not None:
+            sio.emit("keys:update", {"userId": g.user["id"], "publicKey": public_key}, to=None)
     return jsonify(ok=True)
